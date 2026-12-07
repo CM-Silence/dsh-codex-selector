@@ -66,6 +66,39 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function measureCodexListHeight(list) {
+      const pane = list?.closest('.cmes-models');
+      const content = list?.firstElementChild;
+      if (!pane || !content) return null;
+      const listStyle = getComputedStyle(list);
+      const paneStyle = getComputedStyle(pane);
+      const maxHeight = parseFloat(listStyle.maxHeight);
+      const contentHeight = content.offsetHeight + parseFloat(listStyle.paddingTop) + parseFloat(listStyle.paddingBottom);
+      return Math.ceil(list.offsetTop + Math.min(contentHeight, Number.isFinite(maxHeight) ? maxHeight : Infinity)
+        + parseFloat(paneStyle.paddingTop) + parseFloat(paneStyle.paddingBottom));
+    }
+
+    function useCodexListHeight(listRef, page, open) {
+      const [size, setSize] = React.useState(null);
+      React.useLayoutEffect(() => {
+        if (!open || !listRef.current) return;
+        const list = listRef.current;
+        const measure = () => {
+          const height = measureCodexListHeight(list);
+          if (height !== null) {
+            setSize(previous => previous?.page === page && previous.height === height ? previous : { page, height });
+          }
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(list.firstElementChild);
+        for (let item = list.previousElementSibling; item; item = item.previousElementSibling) observer.observe(item);
+        return () => observer.disconnect();
+      }, [listRef, page, open]);
+      return size?.page === page ? size.height : null;
+    }
+
     /**
      * Fixed overlays must be children of <body>, not of the composer: a host
      * wrapper with transform/filter/backdrop-filter (or another containment
@@ -534,7 +567,7 @@ window.__ModuleLoader__.load({
    with a search box and a back button. This replaces the earlier
    collapsible-group list, which had a contradictory open/closed state model.
    Geometry follows the reference implementation (panel 272 wide, provider row
-   41, model row 39, list max-height 252). */
+   41, model row 39, both lists capped at 252px). */
 /* Issue 2 fix: the pane is anchored with bottom:0 but no top, so its height is
    content-driven. That made the models pane's height:100% resolve to auto, the
    whole flex chain lost its definite height, and a long provider list simply
@@ -552,9 +585,9 @@ window.__ModuleLoader__.load({
 .${P}-viewport.view2 .${P}-page.slot1{transform:translateX(-100%)}
 .${P}-viewport.view2 .${P}-page.slot2{transform:translateX(0)}
 .${P}-sec{flex:none;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary,#9aa0ab);padding:4px 8px 8px}
-/* page 1's provider list needs its OWN scroller: the reference learned that a
-   clipped provider row is unreachable because page 1 has no scroll container. */
-.${P}-rows{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 4px}
+/* Each page scrolls only its rows, with the heading and search outside. */
+.${P}-rows,.${P}-list{flex:1 1 auto;min-height:0;max-height:252px;overflow-y:auto;overscroll-behavior:contain;padding:0 2px 4px}
+.${P}-list-content{display:flow-root}
 .${P}-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:transparent;border:0;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.5;padding:10px;border-radius:10px;cursor:pointer;text-align:left;user-select:none}
 .${P}-row:hover,.${P}-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 /* Issue 1: a small blue dot marks the provider that holds the CURRENT model,
@@ -573,7 +606,6 @@ window.__ModuleLoader__.load({
 .${P}-search{flex:none;display:flex;align-items:center;gap:8px;margin:0 4px 6px;padding:7px 10px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-interactive-bg-hover));border-radius:10px}
 .${P}-search svg{width:13px;height:13px;flex:none;color:var(--dsw-alias-label-caption,#7c8290)}
 .${P}-search input{flex:1 1 auto;min-width:0;background:transparent;border:0;outline:0;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
-.${P}-list{flex:1 1 auto;min-height:0;overflow-y:auto;max-height:252px;overscroll-behavior:contain;padding:0 2px 4px}
 .${P}-model{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:transparent;border:0;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.5;padding:9px 10px;border-radius:9px;cursor:pointer;text-align:left;user-select:none}
 .${P}-model:hover,.${P}-model:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .${P}-modelName{display:flex;align-items:center;gap:6px;min-width:0}
@@ -913,6 +945,7 @@ body[data-ds-dark-theme] .${P}-root{
       fastRef.current = fast;
       const dustMotionRef = useRef(null);
       const fastSessionRef = useRef(sessionId);
+      const confirmedTriggerRef = useRef(null);
 
       /* Every Fast change is written through, so it survives the remount that a
        * conversation switch causes. Accepts a value or an updater, like the
@@ -968,8 +1001,6 @@ body[data-ds-dark-theme] .${P}-root{
       }
 
       /* ---------- effects ---------- */
-      useEffect(() => { if (available) load(); }, [available, load]);
-
       useLayoutEffect(() => {
         if (!hasEfforts || !railRef.current) return;
         const motion = createDustMotion(railRef.current, sparkles);
@@ -1588,16 +1619,37 @@ body[data-ds-dark-theme] .${P}-root{
         ? (effortLabelAt(efforts[index], efforts, index, t) || t('effort'))
         : '';
       const savedIndex = efforts.findIndex(e => e.id === savedEffort);
-      const triggerLabel = savedIndex >= 0
+      const resolvedTriggerLabel = savedIndex >= 0
         ? effortLabelAt(efforts[savedIndex], efforts, savedIndex, t)
         : '';
+      /* The catalog can briefly clear current/groups on reconnect. A fallback
+       * caption in that window changes the composer's width and can rewrap it. */
+      const confirmedTrigger = confirmedTriggerRef.current;
+      const refreshing = state.status === 'idle' || state.status === 'loading' || state.status === 'error';
+      const retainTrigger = !model && refreshing && confirmedTrigger
+        && confirmedTrigger.sessionId === sessionId && confirmedTrigger.directory === directory
+        && (!selection || (selection.provider === confirmedTrigger.provider && selection.model === confirmedTrigger.model));
+      const triggerModelName = retainTrigger ? confirmedTrigger.name : modelName;
+      const triggerLabel = retainTrigger ? confirmedTrigger.label : resolvedTriggerLabel;
+      const triggerEffort = retainTrigger ? confirmedTrigger.effort : savedEffort;
+
+      useLayoutEffect(() => {
+        if (state.pending) return;
+        if (model) {
+          confirmedTriggerRef.current = {
+            sessionId, directory, provider: selection.provider, model: selection.model,
+            name: modelName, label: resolvedTriggerLabel, effort: savedEffort
+          };
+        } else if (!retainTrigger) {
+          confirmedTriggerRef.current = null;
+        }
+      }, [sessionId, directory, state.pending, selection, model, modelName, resolvedTriggerLabel, savedEffort, retainTrigger]);
+
       const status = error || (state.status === 'error' ? t('failed') : '');
 
-      /* Height is computed from the rows actually rendered, so the popover fits
-       * its content and shrinks while searching. Constants mirror the CSS
-       * (provider row 41, model row 39, list cap 252, page-2 head 36, search 40,
-       * empty block 48) — the reference implementation learned the hard way that
-       * a stale row height clips the last row with no way to scroll back. */
+      /* Estimate the initial height until the active list is mounted. */
+      const menuListRef = useRef(null);
+      const measuredHeight = useCodexListHeight(menuListRef, view, open && pane === 'models');
       const ROW_H = 41, MODEL_H = 39, LIST_MAX_H = 252, LIST_PAD_B = 4;
       const HEAD_H = 36, SEARCH_H = 40, EMPTY_H = 48, SEC_H = 30, PAD = 20;
       const noticeRows = (state.failures?.length ?? 0);
@@ -1607,26 +1659,14 @@ body[data-ds-dark-theme] .${P}-root{
 
       let menuHeight;
       if (view !== 2 || !activeProvider) {
-        menuHeight = PAD + Math.max(44, SEC_H + groups.length * ROW_H + noticeH);
+        const listH = Math.min(groups.length * ROW_H + noticeH + LIST_PAD_B, LIST_MAX_H);
+        menuHeight = PAD + SEC_H + listH;
       } else {
-        const n = providerModels.length;
-        const listH = n === 0
-          ? EMPTY_H + LIST_PAD_B
-          : Math.min(n * MODEL_H + LIST_PAD_B, LIST_MAX_H);
-        menuHeight = PAD + Math.max(44, HEAD_H + SEARCH_H + listH);
+        const rowsH = providerModels.length ? providerModels.length * MODEL_H : EMPTY_H;
+        const listH = Math.min(rowsH + LIST_PAD_B, LIST_MAX_H);
+        menuHeight = PAD + HEAD_H + SEARCH_H + listH;
       }
-
-      /* Issue 2: cap the requested height to the space actually available above
-       * the trigger, so a long provider list scrolls INSIDE the panel instead of
-       * overflowing the window. `--cmes-bottom` is the very variable the
-       * positioning effect writes, so this tracks the real anchor. */
-      const bottomVar = rootRef.current
-        ? parseFloat(getComputedStyle(rootRef.current).getPropertyValue(`--${P}-bottom`)) || 40
-        : 40;
-      const roomAbove = typeof window === 'undefined'
-        ? Infinity
-        : Math.max(120, window.innerHeight - bottomVar - 24);
-      const cappedHeight = Math.min(menuHeight, roomAbove);
+      menuHeight = measuredHeight ?? menuHeight;
 
       const classes = [
         `${P}-popover`,
@@ -1713,9 +1753,10 @@ body[data-ds-dark-theme] .${P}-root{
           'aria-hidden': false
         },
           /* page 1 — providers (own scroller so a long list is reachable) */
-          h('div', { className: `${P}-page slot1` },
+          h('div', { className: `${P}-page slot1`, inert: view === 2 ? '' : undefined },
             h('div', { className: `${P}-sec` }, t('model')),
-            h('div', { className: `${P}-rows` }, ...providerNodes, ...noticeNodes)),
+            h('div', { className: `${P}-rows`, ref: view === 2 ? undefined : menuListRef },
+              h('div', { className: `${P}-list-content` }, ...providerNodes, ...noticeNodes))),
 
           /* page 2 — models of the chosen provider */
           h('div', {
@@ -1738,7 +1779,8 @@ body[data-ds-dark-theme] .${P}-root{
                 spellCheck: false,
                 onChange: e => setQuery(e.target.value)
               })),
-            h('div', { className: `${P}-list` }, ...modelNodes))));
+            h('div', { className: `${P}-list`, ref: view === 2 ? menuListRef : undefined },
+              h('div', { className: `${P}-list-content` }, ...modelNodes)))));
 
       /* --- effort pane --- */
       const effortView = h('div', {
@@ -1859,13 +1901,13 @@ body[data-ds-dark-theme] .${P}-root{
         h('style', null, CSS),
 
         h('button', {
-          className: `${P}-trigger${isPeakId(savedEffort) ? ' peak' : ''}${fast ? ' fast' : ''}`,
+          className: `${P}-trigger${isPeakId(triggerEffort) ? ' peak' : ''}${fast ? ' fast' : ''}`,
           ref: triggerRef, disabled,
-          'aria-label': `${modelName} ${triggerLabel}`.trim(),
+          'aria-label': `${triggerModelName} ${triggerLabel}`.trim(),
           'aria-expanded': open, 'aria-haspopup': 'dialog', 'aria-busy': busy,
           'aria-controls': `${P}-popover`,
           /* the collapsed seat also shows the level colour (issue 3) */
-          style: { [`--${P}-ink`]: inkFor(savedEffort, dark) },
+          style: { [`--${P}-ink`]: inkFor(triggerEffort, dark) },
           onClick: () => {
             if (open) close();
             else { setPane(model ? 'effort' : 'models'); setOpen(true); load(); }
@@ -1892,7 +1934,7 @@ body[data-ds-dark-theme] .${P}-root{
              * vanish from the composer when this plugin was switched off
              * (incident 20). The badge is decoration; the selector itself is
              * the feature, so the selector wins. */
-            modelName),
+            triggerModelName),
           triggerLabel
             ? h('span', { className: `${P}-triggerEffort` }, triggerLabel)
             : null,
@@ -1907,7 +1949,8 @@ body[data-ds-dark-theme] .${P}-root{
             'aria-hidden': !open, inert: !open ? '' : undefined,
             onKeyDown: popoverKeyDown,
             style: {
-              [`--${P}-height`]: `${pane === 'models' ? cappedHeight : 104}px`,
+              /* CSS also caps the outer card to the live viewport. */
+              [`--${P}-height`]: `${pane === 'models' ? menuHeight : 104}px`,
               /* the heading ink is stamped here so the effort pane's title picks
                * up the current level's colour */
               [`--${P}-ink`]: inkFor(displayed, dark)

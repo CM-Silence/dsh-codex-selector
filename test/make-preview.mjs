@@ -27,6 +27,7 @@ const motionEnd = src.indexOf('\n    }', motionStart) + 6;
 if (dustStart < 0 || dustEnd < dustStart || motionStart < 0 || motionEnd < motionStart) throw new Error('dust source not found');
 const dustSource = src.slice(dustStart, dustEnd);
 const motionSource = src.slice(motionStart, motionEnd);
+const listMeasureSource = src.match(/function measureCodexListHeight\(list\) \{[\s\S]*?\n    \}/)[0];
 const buildSparkles = new Function(`${dustSource}; return buildSparkles;`)();
 
 // Resolve the `${P}` template placeholders exactly as the plugin does.
@@ -230,10 +231,8 @@ function modelsPane(query = '', view = 1, subProvider = null) {
   }
 
   const height = (view !== 2 || !active)
-    ? PAD + Math.max(44, SEC_H + MODELS.length * ROW_H)
-    : PAD + Math.max(44, HEAD_H + SEARCH_H
-        + (rows.length === 0 ? EMPTY_H + LIST_PAD_B
-           : Math.min(rows.length * MODEL_H + LIST_PAD_B, LIST_MAX_H)));
+    ? PAD + SEC_H + Math.min(MODELS.length * ROW_H + LIST_PAD_B, LIST_MAX_H)
+    : PAD + HEAD_H + SEARCH_H + Math.min((rows.length ? rows.length * MODEL_H : EMPTY_H) + LIST_PAD_B, LIST_MAX_H);
 
   const selectedGroup = MODELS.find(g => g.items.some(([, sel]) => sel)).group;
 
@@ -259,7 +258,7 @@ function modelsPane(query = '', view = 1, subProvider = null) {
       <div class="${P}-viewport${view === 2 ? ' view2' : ''}">
         <div class="${P}-page slot1">
           <div class="${P}-sec">切换模型</div>
-          <div class="${P}-rows">${providerNodes}</div>
+          <div class="${P}-rows"><div class="${P}-list-content">${providerNodes}</div></div>
         </div>
         <div class="${P}-page slot2">
           <div class="${P}-head">
@@ -272,7 +271,7 @@ function modelsPane(query = '', view = 1, subProvider = null) {
             ${svg(I.search, '13px')}
             <input type="text" value="${query}" placeholder="搜索模型…">
           </label>
-          <div class="${P}-list">${modelNodes}</div>
+          <div class="${P}-list"><div class="${P}-list-content">${modelNodes}</div></div>
         </div>
       </div>
     </div>
@@ -359,9 +358,8 @@ const html = `<!DOCTYPE html>
     <div class="label">第一级 · 5 个 provider（蓝点标在行右侧标出当前模型所在组）</div>
     <div class="hostList">${modelsPane('', 1, null)}</div>
     <div class="label">第一级 · 窗口变矮时高度被截，列表内部可滚动（issue 2）</div>
-    <div class="hostList" style="height:150px;overflow:hidden">
-      ${modelsPane('', 1, null).replace(`--${P}-height:${PAD + Math.max(44, SEC_H + MODELS.length * ROW_H)}px`,
-        `--${P}-height:150px`)}
+    <div class="hostList" data-preview-fixed-height style="height:150px;overflow:hidden">
+      ${modelsPane('', 1, null).replace(/--cmes-height:\d+px/, '--cmes-height:150px')}
     </div>
     <div class="label">第二级 · 该 provider 的模型 + 搜索</div>
     <div class="hostList">${modelsPane('', 2, 'Trae')}</div>
@@ -379,6 +377,11 @@ const html = `<!DOCTYPE html>
 const P = 'cmes';
 ${dustSource}
 ${motionSource}
+${listMeasureSource}
+document.querySelectorAll('.hostList:not([data-preview-fixed-height]) .cmes-popover').forEach(panel => {
+  const list = panel.querySelector('.cmes-viewport.view2 .cmes-list') ?? panel.querySelector('.cmes-rows');
+  panel.style.setProperty('--cmes-height', measureCodexListHeight(list) + 'px');
+});
 document.querySelectorAll('.cmes-popover').forEach(panel => {
   const rail = panel.querySelector('.cmes-rail');
   if (!rail) return;

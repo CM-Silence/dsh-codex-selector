@@ -40,12 +40,13 @@ const src = code
  * its registration; the render path itself is verified in the browser against
  * the recorded original (see docs/codex-reasoning-slider-spec.md).
  * ------------------------------------------------------------------------- */
+const hookOverrides = {};
 const reactStub = {
   createElement: (type, props, ...kids) => ({ type, props: props || {}, kids }),
   useState: init => [typeof init === 'function' ? init() : init, () => {}],
-  useEffect: () => {},
-  useLayoutEffect: () => {},
-  useRef: v => ({ current: v }),
+  useEffect: fn => hookOverrides.useEffect?.(fn),
+  useLayoutEffect: fn => hookOverrides.useLayoutEffect?.(fn),
+  useRef: value => hookOverrides.useRef?.(value) ?? { current: value },
   useMemo: fn => fn(),
   useSyncExternalStore: (sub, get) => get(),
   Fragment: 'Fragment'
@@ -183,6 +184,62 @@ check('subagent sessions are reported unavailable', () => {
   ctx.sessions.subagentAddress = () => undefined;
 });
 
+check('background directory refreshes leave the collapsed trigger stable', () => {
+  const ready = {
+    status: 'ready', current: { provider: 'deepseek', model: 'v4', reasoningEffort: 'max' },
+    groups: [{ id: 'deepseek', models: [{
+      id: 'v4', name: 'DeepSeek V4', reasoning: { efforts: [{ id: 'max' }] }
+    }] }]
+  };
+  const loading = { status: 'loading', current: null, groups: [] };
+  let snapshot = ready;
+  const directory = { getSnapshot: () => snapshot };
+  const refs = [];
+  let refIndex = 0;
+  let loads = 0;
+  try {
+    hookOverrides.useRef = initial => {
+      const index = refIndex++;
+      return refs[index] ??= { current: initial };
+    };
+    hookOverrides.useEffect = effect => effect()?.();
+    hookOverrides.useLayoutEffect = effect => effect()?.();
+    const renderTrigger = (sessionId = 'refresh-session') => {
+      refIndex = 0;
+      const tree = registered.Comp({
+        directory, sessionId, available: true, load: () => { loads++; },
+        t: key => dictionary['dsh-codex-selector'].zh[key] ?? key
+      });
+      return tree.kids.find(node => node.type === 'button').props;
+    };
+
+    const before = renderTrigger();
+    assert.equal(before['aria-label'], 'DeepSeek V4 Ultra');
+    for (const status of ['idle', 'loading', 'error']) {
+      snapshot = { ...loading, status };
+      const during = renderTrigger();
+      assert.equal(during['aria-label'], before['aria-label'], `${status} retains the label`);
+      assert.deepEqual(during.style, before.style, `${status} retains the effort color`);
+    }
+    snapshot = { ...ready, groups: [{ ...ready.groups[0], models: [{ ...ready.groups[0].models[0], name: 'DeepSeek V4 Pro' }] }] };
+    assert.equal(renderTrigger()['aria-label'], 'DeepSeek V4 Pro Ultra', 'a completed refresh updates the name');
+    snapshot = { ...loading, current: { provider: 'deepseek', model: 'v3' } };
+    assert.equal(renderTrigger()['aria-label'], 'v3', 'a different model never inherits the old label');
+    snapshot = ready;
+    renderTrigger();
+    snapshot = loading;
+    const otherSession = renderTrigger('another-session');
+    assert.equal(otherSession['aria-label'], '选择模型', 'sessions do not share cached labels');
+    assert.equal(loads, 0, 'unstable injected callbacks never load the catalog while closed');
+    otherSession.onClick();
+    assert.equal(loads, 1, 'opening still loads the catalog');
+  } finally {
+    delete hookOverrides.useRef;
+    delete hookOverrides.useEffect;
+    delete hookOverrides.useLayoutEffect;
+  }
+});
+
 // --- pure logic mirrored from the bundle ----------------------------------
 // (kept in sync by asserting against the shipped source text)
 
@@ -234,7 +291,7 @@ check('dark theme is wired to the shipped signal and swaps every palette', () =>
     'FILL_FALLBACK_DARK', 'INK_FALLBACK_DARK', 'RAIL_BASE_DARK']) {
     assert.ok(src.includes(`const ${table}`), `missing ${table}`);
   }
-  for (const site of ['fillFor(displayed, dark)', 'inkFor(displayed, dark)', 'inkFor(savedEffort, dark)']) {
+  for (const site of ['fillFor(displayed, dark)', 'inkFor(displayed, dark)', 'inkFor(triggerEffort, dark)']) {
     assert.ok(src.includes(site), `stamp site not theme-aware: ${site}`);
   }
   assert.match(src, /trackFor\(fillFor\(displayed, dark\), dark\)/, 'track is theme-aware');
@@ -384,15 +441,35 @@ check('closing preserves the current page until the popover is hidden', () => {
     'the reset frame is fully hidden even between display frames');
 });
 
-check('height uses real measured row heights (no clipping)', () => {
-  // the reference learned this the hard way: a stale row height clips the last
-  // row of page 1, and page 1 has no scroll container to recover
+check('both lists contribute at most 252px to the popover height', () => {
   assert.match(src, /const ROW_H = 41, MODEL_H = 39, LIST_MAX_H = 252, LIST_PAD_B = 4;/, 'row constants');
   assert.match(src, /const HEAD_H = 36, SEARCH_H = 40, EMPTY_H = 48, SEC_H = 30, PAD = 20;/, 'page-2 constants');
   // CSS must agree with the constants
   assert.match(src, /\$\{P\}-row\{[^}]*padding:10px;border-radius:10px/, 'row padding 10 (=> 41 high)');
   assert.match(src, /\$\{P\}-model\{[^}]*padding:9px 10px;border-radius:9px/, 'model padding 9 (=> 39 high)');
-  assert.match(src, /\$\{P\}-list\{[^}]*max-height:252px/, 'list cap matches');
+  assert.match(src, /Math\.min\(groups\.length \* ROW_H \+ noticeH \+ LIST_PAD_B, LIST_MAX_H\)/,
+    'provider rows, notices and padding share a cap');
+  assert.match(src, /Math\.min\(rowsH \+ LIST_PAD_B, LIST_MAX_H\)/, 'model rows and padding share the cap');
+});
+
+check('the measured list height follows the rendered rows, headers and padding', () => {
+  const method = src.match(/function measureCodexListHeight\(list\) \{[\s\S]*?\n    \}/)[0];
+  const measure = new Function('getComputedStyle', method + '\nreturn measureCodexListHeight;')(node => node.style);
+  const pane = { style: { paddingTop: '10px', paddingBottom: '10px' } };
+  const list = {
+    closest: () => pane, offsetTop: 30, firstElementChild: { offsetHeight: 195 },
+    style: { maxHeight: '252px', paddingTop: '0px', paddingBottom: '4px' }
+  };
+  assert.equal(measure(list), 249, 'five actual 39px provider rows fit with the intended padding');
+  list.firstElementChild.offsetHeight = 370;
+  assert.equal(measure(list), 302, 'long lists retain the 252px cap');
+  list.offsetTop = 75;
+  list.firstElementChild.offsetHeight = 36;
+  assert.equal(measure(list), 135, 'one filtered result fits below the rendered search controls');
+  list.style.maxHeight = 'none';
+  list.firstElementChild.offsetHeight = 350;
+  assert.equal(measure(list), 449, 'uncapped settings can fit their full content');
+  assert.match(src, /menuHeight = measuredHeight \?\? menuHeight/, 'live measurement wins over the estimate');
 });
 
 /* ── the three latest reported issues ───────────────────────────────────── */
@@ -420,13 +497,13 @@ check('ISSUE 2: every page list is its own scroller', () => {
   assert.match(src, /\$\{P\}-models\{top:0;height:100%/, 'pane pinned top:0 for a definite height');
   assert.match(src, /\$\{P\}-viewport\{[^}]*min-height:0/, 'viewport min-height:0');
   assert.match(src, /\$\{P\}-page\{[^}]*height:100%;display:flex;flex-direction:column;overflow:hidden/, 'page is a flex column');
-  // page 1 gets its OWN scroll container (the reported bug: it had none)
-  assert.match(src, /\$\{P\}-rows\{flex:1 1 auto;min-height:0;overflow-y:auto/, 'page-1 scroller');
-  assert.match(src, /h\('div', \{ className: `\$\{P\}-rows` \}, \.\.\.providerNodes, \.\.\.noticeNodes\)/, 'page 1 wraps rows in the scroller');
-  // and the height is capped to the room above the trigger
-  assert.match(src, /const roomAbove = typeof window === 'undefined'/, 'room-above computation');
-  assert.match(src, /const cappedHeight = Math\.min\(menuHeight, roomAbove\)/, 'height is capped');
-  assert.match(src, /\$\{pane === 'models' \? cappedHeight : 104\}px/, 'capped height applied');
+  assert.match(src, /\$\{P\}-rows,\.\$\{P\}-list\{flex:1 1 auto;min-height:0;max-height:252px;overflow-y:auto;overscroll-behavior:contain/,
+    'both lists have capped wheel scrolling with no chaining to the page');
+  assert.match(src, /h\('div', \{ className: `\$\{P\}-list-content` \}, \.\.\.providerNodes, \.\.\.noticeNodes\)/,
+    'page 1 measures provider rows and notices as one content block');
+  assert.match(src, /max-height:calc\(100vh - var\(--\$\{P\}-bottom,40px\) - 12px\)/,
+    'the viewport further caps the popover as it resizes');
+  assert.match(src, /\$\{pane === 'models' \? menuHeight : 104\}px/, 'list height applied to the popover');
 });
 
 check('ISSUE 3: the knob always settles on a stop on release', () => {
@@ -561,7 +638,7 @@ check('FIX: a long model name truncates instead of hiding the level', () => {
   assert.match(src, /\.\$\{P\}-caption\{flex:0 1 auto;/, 'the caption is the shrinking item');
   assert.match(src, /\.\$\{P\}-triggerEffort\{flex:none;/, 'the level never shrinks');
   // structurally: the level span is a SIBLING of the caption, not a child of it
-  assert.match(src, /className: `\$\{P\}-caption`\s*\}\s*,\s*modelName\)\s*,\s*triggerLabel\s*\? h\('span', \{ className: `\$\{P\}-triggerEffort` \}, triggerLabel\)/s,
+  assert.match(src, /className: `\$\{P\}-caption`\s*\}\s*,\s*triggerModelName\)\s*,\s*triggerLabel\s*\? h\('span', \{ className: `\$\{P\}-triggerEffort` \}, triggerLabel\)/s,
     'the level is rendered outside the truncating box');
   // the old in-caption form (with its leading space) must be gone
   assert.doesNotMatch(src, /` \$\{triggerLabel\}`/, 'no level text inside the caption');
@@ -769,7 +846,7 @@ check('0.2.1: the seat does NOT claim the label child slot (incident 20)', () =>
   assert.doesNotMatch(src, /renderSlot\('conversation\.input\.model\.label'/,
     'and we must not render a child slot we do not own');
   // the plain catalog name is what the seat shows
-  assert.match(src, /className: `\$\{P\}-caption`\s*\}\s*,\s*modelName\)/s,
+  assert.match(src, /className: `\$\{P\}-caption`\s*\}\s*,\s*triggerModelName\)/s,
     'the trigger renders the catalog model name');
   assert.match(src, /className: `\$\{P\}-modelName`\s*\}\s*,\s*h\('span', null, m\.name \|\| m\.id\)/s,
     'the model row renders the catalog model name');

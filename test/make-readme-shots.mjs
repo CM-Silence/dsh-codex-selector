@@ -160,9 +160,8 @@ function modelsPane({ query = '', view = 1, sub = null, height = null } = {}) {
     });
   }
   const h = height ?? ((view !== 2 || !active)
-    ? PAD + Math.max(44, SEC_H + MODELS.length * ROW_H)
-    : PAD + Math.max(44, HEAD_H + SEARCH_H + (rows.length === 0 ? EMPTY_H + LIST_PAD_B
-      : Math.min(rows.length * MODEL_H + LIST_PAD_B, LIST_MAX_H))));
+    ? PAD + SEC_H + Math.min(MODELS.length * ROW_H + LIST_PAD_B, LIST_MAX_H)
+    : PAD + HEAD_H + SEARCH_H + Math.min((rows.length ? rows.length * MODEL_H : EMPTY_H) + LIST_PAD_B, LIST_MAX_H));
 
   const providerNodes = MODELS.map((g) => `<button class="${P}-row" type="button" aria-expanded="${view === 2 && sub === g.group}">
       <span class="${P}-rowName">${g.group}</span>
