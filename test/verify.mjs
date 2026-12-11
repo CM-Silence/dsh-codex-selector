@@ -154,7 +154,7 @@ check('owner-supplied props are not re-declared by inject()', () => {
   // so the business share must not shadow it with a constant.
   const api = registered.def.inject('session-1');
   assert.equal('locked' in api, false, 'locked must come from the owner, not inject');
-  assert.deepEqual(Object.keys(api).sort(), ['available', 'directory', 'load', 'select', 'sessionId']);
+  assert.deepEqual(Object.keys(api).sort(), ['available', 'directory', 'load', 'select', 'sessionId', 'teamMode']);
   // the session id rides the injected face so per-session preferences can be
   // keyed by it (the Fast toggle). It must be the id the host handed us.
   assert.equal(api.sessionId, 'session-1', 'inject() forwards the session id');
@@ -182,6 +182,70 @@ check('subagent sessions are reported unavailable', () => {
   const api = registered.def.inject('session-2');
   assert.equal(api.available, false, 'subagent must not select');
   ctx.sessions.subagentAddress = () => undefined;
+});
+
+check('Agent Teams uses the native session setting and stays optional', () => {
+  let seat;
+  let activate;
+  let dispose;
+  const requests = [];
+  loaded.mod.apply({
+    ...ctx,
+    inject(deps, apply) {
+      assert.deepEqual(deps, ['remote', 'remote.agentTeams']);
+      activate = () => apply({
+        effect: fn => { dispose = fn(); },
+        remote: { agentTeams: { setEnabled: (...args) => {
+          requests.push(args);
+          return Promise.resolve({ ok: true });
+        } } }
+      });
+    },
+    slots: { ...ctx.slots, register: (def, Comp) => { seat = { def, Comp }; } }
+  });
+  const api = seat.def.inject('team-session');
+  const t = key => dictionary['dsh-codex-selector'].zh[key] ?? key;
+  let subagent = false;
+  let enabled = false;
+  const renderSelector = () => seat.Comp({
+    ...api, t,
+    useProjection: key => key === 'agentTeam' ? { enabled } : { lastUsed: {} },
+    useSessions: select => select({ byId: { 'team-session': { origin: subagent ? 'subagent' : 'user' } } })
+  });
+  const render = () => renderSelector().kids[2].kids[0];
+  const teamBadge = () => renderSelector().kids[1].kids.find(node => node?.props?.className === 'cmes-teamBadge');
+  const renderTeam = () => {
+    const option = render().kids[1].kids[0];
+    return option && option.type(option.props);
+  };
+  const reset = render().kids[1].kids[3];
+  assert.equal(reset.props['aria-label'], '重置为默认');
+  assert.equal(reset.props.className, 'cmes-tool cmes-reset');
+  assert.equal(renderTeam(), null, 'older hosts still show the direct reset button');
+  activate();
+  const toggle = renderTeam();
+  assert.equal(toggle.props.role, 'switch');
+  assert.equal(toggle.props.className, 'cmes-tool cmes-team');
+  assert.equal(toggle.props['aria-checked'], false);
+  assert.equal(toggle.props.title, '启用智能体团队');
+  assert.equal(teamBadge(), undefined, 'the trigger has no badge while Team mode is off');
+  assert.doesNotMatch(render().props.className, /\bfast-mode\b/);
+  toggle.props.onClick();
+  assert.deepEqual(requests, [['team-session', true]]);
+  enabled = true;
+  const active = renderTeam();
+  assert.equal(active.props['aria-checked'], true);
+  assert.equal(active.props.title, '禁用智能体团队');
+  assert.notEqual(active.kids[0].kids[0].props.d, toggle.kids[0].kids[0].props.d, 'enabled uses a different glyph');
+  assert.equal(teamBadge().kids[0].props.d, active.kids[0].kids[0].props.d, 'the trigger shows the same solid glyph');
+  assert.match(render().props.className, /\bfast-mode\b/, 'the Team projection drives Fast motion');
+  active.props.onClick();
+  assert.deepEqual(requests, [['team-session', true], ['team-session', false]]);
+  subagent = true;
+  assert.equal(renderTeam(), null, 'subagents cannot toggle Team mode');
+  subagent = false;
+  dispose();
+  assert.equal(renderTeam(), null, 'the switch disappears when the native service unloads');
 });
 
 check('background directory refreshes leave the collapsed trigger stable', () => {
@@ -468,7 +532,7 @@ check('the measured list height follows the rendered rows, headers and padding',
   assert.equal(measure(list), 135, 'one filtered result fits below the rendered search controls');
   list.style.maxHeight = 'none';
   list.firstElementChild.offsetHeight = 350;
-  assert.equal(measure(list), 449, 'uncapped settings can fit their full content');
+  assert.equal(measure(list), 449, 'an uncapped list can fit its full content');
   assert.match(src, /menuHeight = measuredHeight \?\? menuHeight/, 'live measurement wins over the estimate');
 });
 
@@ -503,7 +567,8 @@ check('ISSUE 2: every page list is its own scroller', () => {
     'page 1 measures provider rows and notices as one content block');
   assert.match(src, /max-height:calc\(100vh - var\(--\$\{P\}-bottom,40px\) - 12px\)/,
     'the viewport further caps the popover as it resizes');
-  assert.match(src, /\$\{pane === 'models' \? menuHeight : 104\}px/, 'list height applied to the popover');
+  assert.match(src, /const panelHeight = pane === 'models' \? menuHeight :/, 'model pane uses the list height');
+  assert.match(src, /\$\{panelHeight\}px/, 'height applied to the popover');
 });
 
 check('ISSUE 3: the knob always settles on a stop on release', () => {
@@ -560,50 +625,6 @@ check('accessible roles are declared', () => {
   assert.match(src, /'aria-checked': selected/, 'checked state');
 });
 
-/* ── the Fast tooltip: why it never appeared, and the fix ────────────────── */
-
-check('FIX: the Fast tooltip lives OUTSIDE the popover', () => {
-  // Root cause: the popover paints the shipped menu material, and a non-none
-  // backdrop-filter makes an element the CONTAINING BLOCK for fixed descendants.
-  // A position:fixed tooltip inside it was therefore laid out against the
-  // popover box and clipped away by overflow:hidden — hover set opacity:1 but
-  // nothing was ever painted.
-  assert.match(src, /\.\$\{P\}-popover\{[\s\S]*?backdrop-filter:var\(--dsw-menu-backdrop-filter\)/,
-    'the popover still paints the menu material (the cause)');
-  assert.match(src, /\.\$\{P\}-popover\{[\s\S]*?overflow:hidden/, 'and it still clips (the other half of the cause)');
-  // the old descendant rule can no longer work, so it must be gone
-  assert.doesNotMatch(src, /\.\$\{P\}-fast:hover \[role=tooltip\]/, 'descendant hover rule removed');
-  // the tooltip node must be rendered AFTER the popover section, i.e. outside it
-  const sectionAt = src.indexOf("h('section', {");
-  const tipAt = src.indexOf("role: 'tooltip'");
-  assert.ok(sectionAt > -1, 'popover section exists');
-  assert.ok(tipAt > -1, 'tooltip node exists');
-  assert.ok(tipAt > sectionAt, 'the tooltip renders after (outside) the popover');
-  assert.equal(src.split("role: 'tooltip'").length - 1, 1, 'exactly one tooltip node');
-});
-
-check('FIX: tooltip visibility is state-driven, and it is placed with real metrics', () => {
-  assert.match(src, /const \[tipOn, setTipOn\] = useState\(false\)/, 'hover/focus state');
-  assert.match(src, /className: `\$\{P\}-tip\$\{tipShown \? ' show' : ''\}`/, '`.show` drives it');
-  assert.match(src, /\.\$\{P\}-tip\.show\{opacity:1;visibility:visible/, 'the CSS exists');
-  // positioning must happen AFTER layout: on the first hover the un-laid-out
-  // layer reported 0x0 and was placed with placeholder numbers
-  assert.match(src, /if \(!tipShown\) return;\s*positionTip\(\);/, 'layout effect positions it');
-  assert.match(src, /const th = tip\.offsetHeight \|\| 44;/, 'height is measured');
-  // and it must never outlive the state that anchors it
-  assert.match(src, /if \(!open\) setTipOn\(false\)/, 'closes with the popover');
-  assert.match(src, /if \(pane !== 'effort'\) setTipOn\(false\)/, 'closes with the pane');
-});
-
-check('the tooltip keeps the reference card shape and the disclosure stays reachable', () => {
-  // two visible lines (title + quota note), like the reference tooltip
-  assert.match(src, /h\('span', \{ className: `\$\{P\}-tipTitle` \}, t\('fast'\)\)/, 'title line');
-  assert.match(src, /h\('span', null, t\('usage'\)\)/, 'secondary line');
-  // the "visual only" note is not deleted, only demoted to assistive tech
-  assert.match(src, /h\('span', \{ className: `\$\{P\}-sr` \}, t\('visual'\)\)/, 'sr-only disclosure');
-  assert.match(src, /'aria-describedby': 'cmes-fast-tip'/, 'button points at the tooltip');
-});
-
 /* ── "reset to default" must work beyond the DeepSeek group ─────────────── */
 
 check('FIX: reset works for providers that declare no default effort', () => {
@@ -626,14 +647,15 @@ check('FIX: reset works for providers that declare no default effort', () => {
   // the inert unconditional call must be gone
   assert.doesNotMatch(src, /chooseEffort\(model\?\.reasoning\?\.defaultEffort\)/, 'no inert reset call');
   // and the button must be disabled only when there is nothing to reset to
-  assert.match(src, /disabled: busy \|\| efforts\.length === 0/, 'honest disabled state');
+  assert.match(src, /disabled: disabled \|\| busy \|\| \(!hasEfforts && !savedFast\)/,
+    'reset is available when the session has levels or a saved Fast effect');
 });
 
 /* ── a long model name must not swallow the level label ─────────────────── */
 
 check('FIX: a long model name truncates instead of hiding the level', () => {
   // The name and the level used to share ONE truncating box, so a long name —
-  // and Fast on, which spends another ~21px on the ⚡ — pushed the level past
+  // and a leading icon, which spends another ~19px — pushed the level past
   // the ellipsis and the level vanished from the collapsed seat.
   assert.match(src, /\.\$\{P\}-caption\{flex:0 1 auto;/, 'the caption is the shrinking item');
   assert.match(src, /\.\$\{P\}-triggerEffort\{flex:none;/, 'the level never shrinks');
@@ -644,24 +666,22 @@ check('FIX: a long model name truncates instead of hiding the level', () => {
   assert.doesNotMatch(src, /` \$\{triggerLabel\}`/, 'no level text inside the caption');
 });
 
-/* ── the Fast toggle must survive a conversation switch ─────────────────── */
+/* ── previously saved Fast visuals must remain resettable ──────────────── */
 
-check('NEW: the Fast toggle is remembered per conversation', () => {
+check('saved Fast visuals are restored and can be reset per conversation', () => {
   // The seat is session-scoped, so switching conversations REMOUNTS the
   // component. Component-only state therefore forgot the toggle: "选 Fast 后
   // 切走再切回来又变回默认". It is stored per session and restored on mount.
   assert.match(src, /const FAST_STORE_PREFIX = 'dsh\.codex-effort-selector\.fast\.v1\.';/,
     'namespaced, versioned storage key (the host uses dsh.<area>.v1.<sessionId>)');
-  assert.match(src, /const \[fast, setFastState\] = useState\(\(\) => readFast\(sessionId\)\);/, 'restored on mount');
+  assert.match(src, /const \[savedFast, setSavedFast\] = useState\(\(\) => readFast\(sessionId\)\);/, 'restored on mount');
   assert.match(src, /function readFast\(sessionId\)[\s\S]*?localStorage\.getItem\(FAST_STORE_PREFIX \+ sessionId\)/, 'read is per session');
   assert.match(src, /function writeFast\(sessionId, on\)[\s\S]*?localStorage\.setItem\(FAST_STORE_PREFIX \+ sessionId/, 'write is per session');
   // an in-memory mirror makes a switch inside one app run independent of storage
   assert.match(src, /const fastMemory = new Map\(\);/, 'in-memory mirror');
   assert.match(src, /if \(fastMemory\.has\(sessionId\)\) return fastMemory\.get\(sessionId\);/, 'mirror wins on read');
   assert.match(src, /fastMemory\.set\(sessionId, on\);/, 'mirror written');
-  // every change is written through — including the reset button's setFast(false)
-  assert.match(src, /setFastState\(value\);\s*writeFast\(sessionId, value\);/, 'persisted on change');
-  assert.match(src, /typeof next === 'function' \? next\(fastRef\.current\) : next/, 'wraps the setState contract');
+  assert.match(src, /setSavedFast\(false\);\s*writeFast\(sessionId, false\);/, 'reset persists the change');
   // if the host reuses the instance instead of remounting, adopt the new session
   assert.match(src, /if \(fastSessionRef\.current === sessionId\) return;/, 'session switch re-reads');
   // fail-open: a locked-down storage must never break the composer

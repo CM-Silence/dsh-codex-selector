@@ -66,14 +66,7 @@ const ICON = (() => {
 })();
 
 function svg(d, size, extra = '') {
-  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"${extra}><path d="${d}"/></svg>`;
-}
-
-/* The bolt icon is the one glyph whose rendering changes with state: the
-   component swaps `fill:none` + a 1.7 stroke for a SOLID bolt with a 0.7
-   stroke when Fast is on. Mirrored here so the shots show the real thing. */
-function boltSvg(fast) {
-  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:17px;flex:none;fill:${fast ? 'currentColor' : 'none'};stroke:currentColor;stroke-width:${fast ? '0.7' : '1.5'};stroke-linejoin:round"><path d="${ICON.bolt}"/></svg>`;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"${extra}><path d="${d}"/></svg>`;
 }
 
 /* deterministic sparkles — same golden-ratio + hash scheme as client.js */
@@ -116,15 +109,15 @@ function effortPane(id, opts = {}) {
   ].join(';');
   return `
   <div class="${P}-root">
-  <div class="${P}-popover${peak ? ' peak' : ''}${opts.message ? ' message' : ''}${opts.fast ? ' fast-mode' : ''}" style="--${P}-ink:${INK[id]}">
+  <div class="${P}-popover${peak ? ' peak' : ''}${opts.message ? ' message' : ''}${opts.team ? ' fast-mode' : ''}" style="--${P}-ink:${INK[id]}">
     <div class="${P}-pane ${P}-main">
-      <button class="${P}-tool ${P}-fast${opts.fast ? ' active' : ''}">${boltSvg(!!opts.fast)}</button>
+      <button class="${P}-tool ${P}-team" role="switch" aria-label="智能体团队" aria-checked="${Boolean(opts.team)}">${svg(opts.team ? ICON.teamSolid : ICON.team, '16px')}</button>
       <button class="${P}-modelLink">
         ${title}
         <span class="${P}-modelName">${opts.model || '6 Astra'}</span>
       </button>
       <div class="${P}-warning"><span>更快消耗使用额度</span></div>
-      <button class="${P}-tool ${P}-reset">${svg(ICON.reset, '16px')}</button>
+      <button class="${P}-tool ${P}-reset" aria-label="重置为默认">${svg(ICON.reset, '16px')}</button>
       <div class="${P}-rail" style="${railStyle}">
         <div class="${P}-dots">${baseDots}</div>
         <div class="${P}-fill"></div>
@@ -199,15 +192,12 @@ function modelsPane({ query = '', view = 1, sub = null, height = null } = {}) {
 
 function trigger(id, model = '6 Astra', opts = {}) {
   const e = EFFORTS[idxOf(id)];
-  const fast = !!opts.fast;
-  /* The real component only renders the bolt in the collapsed seat while Fast
-     is on (`fast ? h('svg', { className: '-bolt' }) : null`). */
-  const bolt = fast
-    ? `<svg class="${P}-bolt" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:16px"><path d="${ICON.bolt}"/></svg>`
+  const team = opts.team
+    ? `<svg class="${P}-teamBadge" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON.teamSolid}"/></svg>`
     : '';
   return `<div class="${P}-root" style="display:inline-flex">
-  <button class="${P}-trigger${id === 'max' ? ' peak' : ''}${fast ? ' fast' : ''}" style="--${P}-ink:${INK[id]}">
-    ${bolt}
+  <button class="${P}-trigger${id === 'max' ? ' peak' : ''}" style="--${P}-ink:${INK[id]}">
+    ${team}
     <span class="${P}-caption">${model}</span>
     <span class="${P}-triggerEffort">${e.label}</span>
     ${svg(ICON.down, '12px').replace('style="', `class="${P}-chev" style="`)}
@@ -246,12 +236,6 @@ ${/* the popover is position:fixed in production; here it is laid out in flow */
 .hostList .${P}-popover{position:static!important;bottom:auto!important;left:auto!important;top:auto!important}
 /* freeze animations so screenshots are deterministic */
 .${P}-sp,.${P}-popover.peak .${P}-fill,.${P}-popover.peak .${P}-fill::before{animation-play-state:paused!important}
-/* the tooltip is opacity:0 by default; unhide it for the Fast shot.
-   In production it renders OUTSIDE the popover (a sibling under .cmes-root):
-   the popover's backdrop-filter makes it the containing block for fixed
-   descendants, so a nested fixed layer was clipped away entirely. The shot
-   places it the same way — outside the popover box. */
-.tipLayer .${P}-tip{opacity:1!important;visibility:visible!important;transform:none!important}
 `;
 /* The plugin's own rules only apply inside `.cmes-root`; the harness styles
    above are scoped so they can never leak into the shipped CSS. */
@@ -364,7 +348,7 @@ shots.push({
   w: 1160, h: 392,
   html: page('fast mode', `
   <div style="position:absolute;inset:0;background:#f4f6fa"></div>
-  <div style="position:absolute;left:48px;top:32px;font-size:19px;font-weight:650;color:#0f1116">Fast 开关 · 开 / 关对比</div>
+  <div style="position:absolute;left:48px;top:32px;font-size:19px;font-weight:650;color:#0f1116">智能体团队与星尘运动</div>
   <div style="position:absolute;left:48px;top:62px;font-size:13px;color:#5b6270">
     同一个「高」档位下对比：⚡ 由描边变实心、轨道亮起星尘粒子，收起态也多一颗 ⚡
   </div>
@@ -372,15 +356,15 @@ shots.push({
   <div style="position:absolute;left:48px;top:118px;display:flex;gap:32px;align-items:flex-start">
     <div>
       <div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:10px">FAST 关</div>
-      <div class="host" style="width:272px;height:120px">${effortPane('high', { fast: false })}</div>
+      <div class="host" style="width:272px;height:120px">${effortPane('high')}</div>
       <div style="margin-top:16px;font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:10px">收起态</div>
       <div>${trigger('high')}</div>
     </div>
     <div>
       <div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#3988f6;margin-bottom:10px">FAST 开</div>
-      <div class="host" style="width:272px;height:120px">${effortPane('high', { fast: true })}</div>
+      <div class="host" style="width:272px;height:120px">${effortPane('high', { team: true })}</div>
       <div style="margin-top:16px;font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:10px">收起态</div>
-      <div>${trigger('high', '6 Astra', { fast: true })}</div>
+      <div>${trigger('high', '6 Astra', { team: true })}</div>
     </div>
   </div>
 
@@ -390,19 +374,13 @@ shots.push({
       <div style="display:flex;gap:11px">
         <div style="width:3px;border-radius:2px;background:#3988f6;flex:none"></div>
         <div style="font-size:13px;color:#3c414a;line-height:1.6">
-          <b style="color:#0f1116">⚡ 图标变实心</b><br>描边 1.7 → 填充实心 + 0.7 细描边，并染成蓝色
-        </div>
-      </div>
-      <div style="display:flex;gap:11px">
-        <div style="width:3px;border-radius:2px;background:#3988f6;flex:none"></div>
-        <div style="font-size:13px;color:#3c414a;line-height:1.6">
           <b style="color:#0f1116">轨道亮起星尘</b><br>粒子原本只在 Ultra 出现，Fast 让<b>任何档位</b>都能亮起
         </div>
       </div>
       <div style="display:flex;gap:11px">
         <div style="width:3px;border-radius:2px;background:#3988f6;flex:none"></div>
         <div style="font-size:13px;color:#3c414a;line-height:1.6">
-          <b style="color:#0f1116">收起态多一颗 ⚡</b><br>输入框上的按钮同时出现闪电图标
+          <b style="color:#0f1116">收起时显示团队状态</b><br>模型名前显示实心团队图标
         </div>
       </div>
       <div style="display:flex;gap:11px">
@@ -416,23 +394,19 @@ shots.push({
   `, 1160, 392)
 });
 
-/* 5. fast tooltip + ultra warning */
+/* 5. Agent Teams and Ultra warning */
 shots.push({
   name: 'details',
   w: 800, h: 470,
   html: page('details', `
   <div style="position:absolute;inset:0;background:#f4f6fa"></div>
   <div style="position:absolute;left:44px;top:32px;font-size:19px;font-weight:650;color:#0f1116">两个细节</div>
-  <div style="position:absolute;left:44px;top:62px;font-size:13px;color:#5b6270">Fast 说明浮层渲染在弹层之外（弹层的 backdrop-filter 会让它成为 fixed 子元素的包含块）；Ultra 档短暂显示额度警示</div>
+  <div style="position:absolute;left:44px;top:62px;font-size:13px;color:#5b6270">团队启用时左上角显示实心图标。进入 Ultra 时短暂显示额度警示。</div>
   <div style="position:absolute;left:44px;top:186px;display:flex;gap:34px;align-items:flex-start">
     <div>
-      <div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:8px">FAST 说明浮层</div>
+      <div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:8px">智能体团队已启用</div>
       <div style="height:74px"></div>
-      <div class="host tipLayer" style="width:272px;height:200px">${effortPane('high', { fast: true })}
-        <span class="${P}-tip" role="tooltip" style="position:absolute;left:-6px;top:-58px">
-          <span class="${P}-tipTitle">1.5 倍速</span><span>用量更多</span><span class="${P}-sr">(仅视觉效果)</span>
-        </span>
-      </div>
+      <div class="host" style="width:272px;height:200px">${effortPane('high', { team: true })}</div>
     </div>
     <div>
       <div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:#7c8290;margin-bottom:8px">ULTRA 进入瞬间</div>

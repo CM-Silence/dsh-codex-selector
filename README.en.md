@@ -87,16 +87,13 @@ measurements are in [`docs/SPEC.md`](docs/SPEC.md).
 - **Keyboard**: `←/→` or `↑/↓` move one stop, `Home`/`End` jump to either end
 - **Ultra**: the rail switches to an animated violet gradient plus 22 stardust
   particles, and shows a "consumes quota faster" warning for 1.8 s
-- **Fast toggle** (⚡): visual only — it does **not** change real speed or usage
-- **Reset** button: restores the model's default level
-
-#### Fast on / off
-
-![Fast toggle compared on and off](docs/images/fast.png)
-
-The same `high` level, side by side — the ⚡ turns from an outline into a solid bolt, the rail
-lights up with stardust particles, and the collapsed seat grows its own ⚡. None of it changes
-real speed or usage.
+- **Agent Teams**: the top-left button directly toggles Team mode and Fast
+  stardust for the current root session on supported DSH hosts. The icon is
+  lavender and solid when enabled, and outlined when disabled. The collapsed
+  trigger's Team icon follows the theme's text color.
+- **Reset to default** (↻): the top-right button restores the model's default
+  effort, using the middle level if the provider supplies no default. It also
+  clears any standalone Fast visuals saved by an earlier version.
 
 ### Model pane (two-level drill-down)
 
@@ -119,12 +116,8 @@ real speed or usage.
   a failing row reads `{name} failed to load: {message}` instead of a blank panel
 - `Escape` **steps back one level at a time**: second → first → effort pane → closed
 
-### Two details that are easy to miss
+### Ultra warning
 
-![Fast tooltip and the Ultra warning](docs/images/details.png)
-
-- **The Fast tooltip is a `position:fixed` layer**: as a child of the popover it would be
-  clipped by `overflow:hidden`, so it is rendered as a fixed layer and positioned dynamically
 - **The Ultra warning's timing**: the moment you cross **into** Ultra from a non-Ultra level, the
   middle column and both tool buttons fade out while the warning fades in with a single sweep
   (1.1 s, 0.2 s delay); it then **stays for 1.8 s** before fading back to the level heading.
@@ -224,7 +217,7 @@ dsh plugin --profile desktop list | Select-String codex-model-effort
 **Collapsed** (one button on the right of the composer, still carrying the level colour):
 
 ```
-[ ⚡ 6 Astra  Ultra  ⌄ ]
+[ 👥 6 Astra  Ultra  ⌄ ]
 ```
 
 **Once open**:
@@ -237,7 +230,7 @@ dsh plugin --profile desktop list | Select-String codex-model-effort
 | Tap a provider row | Slide in that provider's model list (with a search box) |
 | Tap a model | Switch model, return to the effort pane, landing on the **middle level** |
 | `Esc` | Step back: second level → first level → effort pane → closed |
-| ⚡ | Fast visual toggle (visual only) |
+| Top left | Enable or disable Agent Teams for this session |
 | ↻ | Reset to the model's default level |
 
 ---

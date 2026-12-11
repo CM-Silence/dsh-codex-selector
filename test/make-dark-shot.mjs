@@ -55,11 +55,12 @@ function mixHex(a, b, t) {
   return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('');
 }
 function svg(d, size) {
-  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="${d}"/></svg>`;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 }
 const I = {
   chevron: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6', reset: 'M3 11a9 9 0 1 1 2.6 7M3 4v7h7',
-  bolt: 'M14.4 2Q16 .2 15.8 2.5L15.1 8.5H20.5Q22 8.5 21 9.8L10.7 21.7Q9 23.4 9.2 21.2L10 14.2H4.2Q2.6 14.2 3.6 12.9L14.4 2Z'
+  team: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  teamSolid: 'M9 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm-3 12h6a5 5 0 0 1 5 5v2H1v-2a5 5 0 0 1 5-5ZM15.5 2.2a5 5 0 0 1 0 9.6 7 7 0 0 0 0-9.6Zm1.3 11.8H18a5 5 0 0 1 5 5v2h-4v-2a7 7 0 0 0-2.2-5Z'
 };
 function sparkles(count = 22) {
   const PHI = 0.6180339887498949;
@@ -95,10 +96,10 @@ function effortPane(id, opts = {}) {
   <div class="${P}-root">
   <div class="${P}-popover${peak ? ' peak' : ''}${message ? ' message' : ''}" style="--${P}-ink:${INK_DARK[id]}">
     <div class="${P}-pane ${P}-main">
-      <button class="${P}-tool ${P}-fast${opts.fast ? ' active' : ''}">${svg(I.bolt, '15px')}</button>
+      <button class="${P}-tool ${P}-team" role="switch" aria-label="智能体团队" aria-checked="${Boolean(opts.team)}">${svg(opts.team ? I.teamSolid : I.team, '16px')}</button>
       <button class="${P}-modelLink">${title}<span class="${P}-modelName">${opts.model || '6 Astra'}</span></button>
       <div class="${P}-warning"><span>更快消耗使用额度</span></div>
-      <button class="${P}-tool ${P}-reset">${svg(I.reset, '16px')}</button>
+      <button class="${P}-tool ${P}-reset" aria-label="重置为默认">${svg(I.reset, '16px')}</button>
       <div class="${P}-rail" style="--${P}-fill:${FILL_DARK[id]};--${P}-track:${TRACK(id)};--${P}-dot:var(--dsw-alias-label-caption,#b6b6b8);--${P}-pos:${pos}">
         <div class="${P}-dots">${baseDots}</div>
         <div class="${P}-fill"></div>
@@ -113,13 +114,14 @@ function effortPane(id, opts = {}) {
 /** The collapsed trigger seat (same shape as make-readme-shots). */
 function trigger(id, opts = {}) {
   const e = EFFORTS[idxOf(id)];
-  const bolt = opts.fast
-    ? `<svg class="${P}-bolt" viewBox="0 0 24 24" aria-hidden="true" style="width:14px;height:16px"><path d="${I.bolt}"/></svg>`
+  const team = opts.team
+    ? `<svg class="${P}-teamBadge" viewBox="0 0 24 24" aria-hidden="true"><path d="${I.teamSolid}"/></svg>`
     : '';
   return `<div class="${P}-root" style="display:inline-flex">
-  <button class="${P}-trigger${id === 'max' ? ' peak' : ''}${opts.fast ? ' fast' : ''}" style="--${P}-ink:${INK_DARK[id]}">
-    ${bolt}
-    <span class="${P}-caption">6 Astra <span class="${P}-triggerEffort">${e.label}</span></span>
+  <button class="${P}-trigger${id === 'max' ? ' peak' : ''}" style="--${P}-ink:${INK_DARK[id]}">
+    ${team}
+    <span class="${P}-caption">6 Astra</span>
+    <span class="${P}-triggerEffort">${e.label}</span>
     ${svg(I.down, '12px').replace('style="', `class="${P}-chev" style="`)}
   </button></div>`;
 }
@@ -188,7 +190,7 @@ const html = page(
     <div>
       <div class="label">收起态</div>
       <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;width:272px;min-height:104px">
-        ${trigger('high', { fast: true })}${trigger('max')}${trigger('off')}
+        ${trigger('high', { team: true })}${trigger('max')}${trigger('off')}
       </div>
     </div>
   </div>

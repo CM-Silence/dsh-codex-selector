@@ -61,13 +61,14 @@ body{margin:0;padding:24px;background:#f8f8f8;font-family:"Segoe UI Variable Tex
 
 // ---- markup: mirror the component's output for each state ----
 function svg(d, size) {
-  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="${d}"/></svg>`;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:${size};height:${size};flex:none" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 }
 const I = {
   chevron: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6', check: 'm20 6-11 11-5-5',
   back: 'm15 18-6-6 6-6', reset: 'M3 11a9 9 0 1 1 2.6 7M3 4v7h7',
-  close: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4',
-  bolt: 'M14.4 2Q16 .2 15.8 2.5L15.1 8.5H20.5Q22 8.5 21 9.8L10.7 21.7Q9 23.4 9.2 21.2L10 14.2H4.2Q2.6 14.2 3.6 12.9L14.4 2Z'
+  team: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  teamSolid: 'M9 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm-3 12h6a5 5 0 0 1 5 5v2H1v-2a5 5 0 0 1 5-5ZM15.5 2.2a5 5 0 0 1 0 9.6 7 7 0 0 0 0-9.6Zm1.3 11.8H18a5 5 0 0 1 5 5v2h-4v-2a7 7 0 0 0-2.2-5Z',
+  close: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4'
 };
 
 function sparkles(count = 22) {
@@ -162,29 +163,20 @@ function effortPane(index, opts = {}) {
     `--${P}-mote:${mixHex(fill[e.id], '#ffffff', theme === 'dark' ? 0.30 : 0.42)}`,
     `--${P}-pos:${pos}`
   ].join(';');
-  /* The tooltip is a SIBLING of the popover (inside `.cmes-root`), not a child
-     of the ⚡ button: the popover's backdrop-filter makes it the containing
-     block for fixed descendants. The preview pins it with absolute coordinates
-     so a static page can show the state the plugin reaches at hover time. */
-  const tip = opts.tip
-    ? `<span class="${P}-tip show" role="tooltip" style="position:absolute;left:-14px;top:-58px">
-         <span class="${P}-tipTitle">1.5 倍速</span><span>用量更多</span><span class="${P}-sr">(仅视觉效果)</span>
-       </span>`
-    : '';
   const bloom = opts.bloom
     ? `<div class="${P}-bloom">${bloomMotes()}</div>`
     : '';
   return `
   <div class="${P}-root" data-theme="${theme}">
-  <div class="${P}-popover${peak ? ' peak' : ''}${message ? ' message' : ''}${opts.fast ? ' fast-mode' : ''}${opts.dragging ? ' dragging' : ''}" style="--${P}-ink:${ink[e.id]}">
+  <div class="${P}-popover${peak ? ' peak' : ''}${message ? ' message' : ''}${opts.team ? ' fast-mode' : ''}${opts.dragging ? ' dragging' : ''}" style="--${P}-ink:${ink[e.id]}">
     <div class="${P}-pane ${P}-main">
-      <button class="${P}-tool ${P}-fast${opts.fast ? ' active' : ''}">${svg(I.bolt, '15px')}</button>
+      <button class="${P}-tool ${P}-team" role="switch" aria-label="智能体团队" aria-checked="${Boolean(opts.team)}">${svg(opts.team ? I.teamSolid : I.team, '16px')}</button>
       <button class="${P}-modelLink">
         ${title}
         <span class="${P}-modelName">${modelName(opts)}</span>
       </button>
       <div class="${P}-warning"><span>更快消耗使用额度</span></div>
-      <button class="${P}-tool ${P}-reset">${svg(I.reset, '16px')}</button>
+      <button class="${P}-tool ${P}-reset" aria-label="重置为默认">${svg(I.reset, '16px')}</button>
       <div class="${P}-rail${opts.dragging ? ' dragging' : ''}" style="${railStyle}">
         <div class="${P}-dots">${baseDots}</div>
         <div class="${P}-fill"></div>
@@ -194,7 +186,7 @@ function effortPane(index, opts = {}) {
         <div class="${P}-knob"></div>
       </div>
     </div>
-  </div>${tip}</div>`;
+  </div></div>`;
 }
 function modelName(opts) { return opts.model || '6 Astra'; }
 
@@ -278,12 +270,13 @@ function modelsPane(query = '', view = 1, subProvider = null) {
   </div></div>`;
 }
 
-function trigger(effortIdx, theme = 'light') {
+function trigger(effortIdx, theme = 'light', team = false) {
   const e = EFFORTS[effortIdx];
   const ink = theme === 'dark' ? INK_DARK[e.id] : INK[e.id];
   return `
   <div class="${P}-root" style="display:inline-flex" data-theme="${theme}">
   <button class="${P}-trigger${e.id === 'max' ? ' peak' : ''}" style="--${P}-ink:${ink}">
+    ${team ? `<svg class="${P}-teamBadge" viewBox="0 0 24 24" aria-hidden="true"><path d="${I.teamSolid}"/></svg>` : ''}
     <span class="${P}-caption">6 Astra</span>
     <span class="${P}-triggerEffort">${e.label}</span>
     ${svg(I.down, '12px').replace('style="', `class="${P}-chev" style="`)}
@@ -331,7 +324,7 @@ const html = `<!DOCTYPE html>
 </head><body>
 <h1 style="font-size:15px;margin:0 0 4px">插件实渲染预览（client.js 的真实 CSS + 真实结构）</h1>
 <p style="font-size:12px;color:#707073;margin:0 0 22px;line-height:1.7;max-width:860px">
-  CSS、星尘分布与动画控制器直接取自 <code>client.js</code>。点击 ⚡ 可查看 Fast 的加减速过渡。<br>
+  点击团队图标可以预览描边、实心图标和星尘运动的切换。<br>
   ① 每档一色（填充 / 轨道 / 标题同步）&nbsp; ② 模型面板两级下钻&nbsp; ③ <b>深色模式</b>：右列是深色主题下的同一组件——填充、轨道、标题 ink、旋钮与 Ultra 渐变全部换成按官方深色表面解出的色板
 </p>
 
@@ -341,8 +334,8 @@ const html = `<!DOCTYPE html>
     ${EFFORTS.map((_, i) => `<div class="host">${effortPane(i, { theme: 'light' })}</div>`).join('')}
     <div class="label">浅色 · Ultra 进入瞬间（警示态）</div>
     <div class="host">${effortPane(6, { theme: 'light', message: true })}</div>
-    <div class="label">浅色 · ⚡ 悬浮说明（两行卡片，弹层之外）</div>
-    <div class="host" style="height:150px;margin-top:72px">${effortPane(4, { theme: 'light', tip: true })}</div>
+    <div class="label">浅色 · 智能体团队已启用</div>
+    <div class="host">${effortPane(4, { theme: 'light', team: true })}</div>
     <div class="label">浅色 · 抵达最右端 · 粒子绽放（冻结在扩散点）</div>
     <div class="host" style="height:150px">${effortPane(6, { theme: 'light', bloom: true })}</div>
     <div class="label">浅色 · 按住旋钮（只放大，不加光环）</div>
@@ -370,7 +363,7 @@ const html = `<!DOCTYPE html>
     <div class="label">Trigger（收起态，同样带档位色）</div>
     <div class="wrap">${trigger(2)}${trigger(4)}${trigger(6)}</div>
     <div class="label">Trigger · 深色（收起态）</div>
-    <div class="wrap stageDark" style="padding:12px">${trigger(2, 'dark')}${trigger(4, 'dark')}${trigger(6, 'dark')}</div>
+    <div class="wrap stageDark" style="padding:12px">${trigger(2, 'dark')}${trigger(4, 'dark', true)}${trigger(6, 'dark')}</div>
   </div>
 </div>
 <script>
@@ -386,15 +379,17 @@ document.querySelectorAll('.cmes-popover').forEach(panel => {
   const rail = panel.querySelector('.cmes-rail');
   if (!rail) return;
   const motion = createDustMotion(rail, buildSparkles(22));
-  const button = panel.querySelector('.cmes-fast');
+  const team = panel.querySelector('.cmes-team');
   function update() {
     const fast = panel.classList.contains('fast-mode');
-    button.classList.toggle('active', fast);
-    button.setAttribute('aria-pressed', fast);
-    button.querySelector('svg').style.fill = fast ? 'currentColor' : 'none';
     motion.setState({ active: true, fast, peak: panel.classList.contains('peak') });
   }
-  button.addEventListener('click', () => { panel.classList.toggle('fast-mode'); update(); });
+  team.addEventListener('click', () => {
+    const enabled = panel.classList.toggle('fast-mode');
+    team.setAttribute('aria-checked', enabled);
+    team.querySelector('path').setAttribute('d', enabled ? '${I.teamSolid}' : '${I.team}');
+    update();
+  });
   update();
 });
 </script>

@@ -17,9 +17,7 @@
  *   ctx.sessions         — subagent address check
  *   ctx.locale           — dictionaries
  *
- * No host hooks are registered and no events are emitted, so the plugin stays
- * fail-open: if any anchor is missing it renders nothing instead of breaking the
- * composer.
+ * Agent Teams uses the host projection and RPC when supplied by the host.
  */
 
 window.__ModuleLoader__.load({
@@ -125,8 +123,9 @@ window.__ModuleLoader__.load({
      * here too, so the ladder re-localises live when the user switches
      * language — no reload, no remount. */
     const zh = {
-      choose: '选择模型', effort: '推理强度', fast: '1.5 倍速',
-      usage: '用量更多', visual: '(仅视觉效果)', reset: '重置为默认',
+      choose: '选择模型', effort: '推理强度', reset: '重置为默认',
+      agentTeam: '智能体团队', agentTeamEnable: '启用智能体团队', agentTeamDisable: '禁用智能体团队',
+      agentTeamFailed: '保存智能体团队设置失败',
       warning: '更快消耗使用额度', model: '切换模型', back: '返回',
       loading: '正在加载模型', empty: '没有可用模型',
       unsupported: '此模型未提供推理强度', retry: '重试',
@@ -138,8 +137,9 @@ window.__ModuleLoader__.load({
       'effort.max': 'Ultra'
     };
     const en = {
-      choose: 'Select model', effort: 'Reasoning effort', fast: '1.5x speed',
-      usage: 'Uses more quota', visual: '(Visual only)', reset: 'Reset to default',
+      choose: 'Select model', effort: 'Reasoning effort', reset: 'Reset to default',
+      agentTeam: 'Agent Teams', agentTeamEnable: 'Enable Agent Teams', agentTeamDisable: 'Disable Agent Teams',
+      agentTeamFailed: 'Could not save the Agent Teams setting',
       warning: 'Consumes usage quota faster', model: 'Switch model', back: 'Back',
       loading: 'Loading models', empty: 'No available models',
       unsupported: 'This model provides no reasoning effort levels', retry: 'Retry',
@@ -369,7 +369,7 @@ window.__ModuleLoader__.load({
      *   list row pitch  42.6 -> 30.8  |  list font   14 ->  10.1 cap
      * ------------------------------------------------------------------ */
     const CSS = `
-.${P}-root{position:relative;display:inline-flex;min-width:0;font-family:var(--dsw-font-family);font-size:14px;letter-spacing:0}
+.${P}-root{position:relative;display:inline-flex;min-width:0;font-family:var(--dsw-font-family);font-size:14px;letter-spacing:0;--${P}-model-ink:var(--dsw-alias-label-primary,#202124)}
 .${P}-root *{box-sizing:border-box;corner-shape:round}
 .${P}-root button{font:inherit;cursor:pointer;border:0;background:transparent;color:inherit}
 
@@ -378,46 +378,18 @@ window.__ModuleLoader__.load({
 .${P}-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .${P}-trigger:disabled{cursor:default;opacity:.55}
 .${P}-trigger:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
-.${P}-bolt{width:14px;height:16px;flex:none;color:var(--dsw-alias-label-primary);fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
-.${P}-trigger.fast .${P}-bolt{fill:currentColor;stroke-width:.7}
+.${P}-teamBadge{width:14px;height:16px;flex:none;color:var(--${P}-model-ink)}
 .${P}-iconSmall{width:14px;height:14px;flex:none}
 /* The caption is the ONLY part allowed to shrink: the model name truncates with
    an ellipsis while the level keeps its (two) characters. They used to share one
-   truncating box, so with a long model name — and with Fast on, which costs
-   another ~21px for the ⚡ — the level slid past the ellipsis and disappeared. */
-.${P}-caption{flex:0 1 auto;display:var(--dsh-composer-model-text-display,inline);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+   truncating box, so a long model name could hide the level when an icon
+   occupied part of the trigger. */
+.${P}-caption{flex:0 1 auto;display:var(--dsh-composer-model-text-display,inline);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;color:var(--${P}-model-ink)}
 .${P}-triggerEffort{flex:none;display:var(--dsh-composer-model-text-display,inline);white-space:nowrap;color:var(--${P}-ink,var(--dsw-alias-label-caption));transition:color .2s ease}
 .${P}-compact{display:var(--dsh-composer-model-icon-display,none);flex:none;width:16px;height:16px;align-items:center;justify-content:center}
 .${P}-compact svg{width:16px;height:16px;display:block}
 .${P}-chev{width:12px;height:12px;flex:none;color:var(--dsw-alias-label-caption);transition:transform .12s ease}
 .${P}-trigger[aria-expanded=true] .${P}-chev{transform:rotate(180deg)}
-
-/* ---------- the Fast tooltip ----------
-   BUG (fixed here): this layer used to be a child of the ⚡ button — i.e. INSIDE
-   the popover — and position:fixed alone could not free it. The popover
-   paints the shipped menu material
-   backdrop-filter: var(--dsw-menu-backdrop-filter) = blur(40px) saturate(150%),
-   and a non-none backdrop-filter makes that element the CONTAINING BLOCK for
-   every fixed/absolute descendant. So the viewport coordinates positionTip
-   computed were re-interpreted against the POPOVER's box (measured in a real
-   browser: a wanted top of 479 landed at 1023 = 544 popover top + 479) and
-   overflow:hidden then clipped the layer away. Hover *did* flip opacity to 1
-   and visibility to visible — nothing was ever painted, which is exactly the
-   "悬停无法显示" symptom.
-   FIX: render the tooltip as a SIBLING of the popover under .cmes-root.
-   That box carries no transform / filter / backdrop-filter, so position:fixed
-   resolves against the viewport again (probe-verified: a fixed box inside the
-   popover reports the popover origin, one inside the root reports 0,0).
-   The tooltip is therefore no longer a descendant of the button, so the old
-   .cmes-fast:hover [role=tooltip] rule could never fire; visibility is a
-   .show class driven by pointer enter/leave + focus/blur instead. */
-.${P}-tip{position:fixed;z-index:1400;padding:7px 12px;white-space:nowrap;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));box-shadow:var(--dsw-elevation-panel);border-radius:10px;font-size:12px;line-height:17px;text-align:center;color:var(--dsw-alias-label-primary);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(2px);transition:opacity .12s ease,transform .12s ease,visibility 0s .12s}
-.${P}-tip.show{opacity:1;visibility:visible;transform:translateY(0);transition:opacity .12s ease,transform .12s ease,visibility 0s}
-/* the reference tooltip is a two-line card: a heavier title over a muted
-   subtitle. The "visual only" disclosure stays for assistive tech only, so the
-   card keeps the reference's two-line shape. */
-.${P}-tip span{display:block;color:var(--dsw-alias-label-secondary)}
-.${P}-tip .${P}-tipTitle{color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;line-height:18px}
 
 /* ---------- popover ---------- */
 .${P}-popover{position:fixed;bottom:var(--${P}-bottom,40px);left:var(--${P}-left,12px);width:272px;max-width:calc(100vw - 24px);height:var(--${P}-height,104px);max-height:calc(100vh - var(--${P}-bottom,40px) - 12px);padding:0;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));border-radius:14px;box-shadow:var(--dsw-elevation-panel);backdrop-filter:var(--dsw-menu-backdrop-filter);z-index:1100;overflow:hidden;transform-origin:bottom right;transition:opacity .18s ease,transform .18s ease,height .2s cubic-bezier(.2,.8,.2,1),visibility 0s}
@@ -434,17 +406,21 @@ window.__ModuleLoader__.load({
 /* ---------- effort pane ---------- */
 .${P}-main{height:104px}
 .${P}-root .${P}-tool{position:absolute;top:7px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;padding:0;border-radius:8px;color:var(--dsw-alias-label-secondary,#707073)}
-.${P}-tool:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.${P}-fast{left:7px}
+.${P}-tool:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.${P}-tool:disabled{opacity:.5;cursor:default}
+.${P}-tool:focus-visible{outline:2px solid var(--dsw-focus-ring-color,#3988f6);outline-offset:1px}
+.${P}-team{left:7px}
 .${P}-reset{right:7px}
 .${P}-tool svg{width:16px;height:16px}
-.${P}-fast.active{color:var(--${P}-accent,#3988f6)}
-.${P}-popover.peak .${P}-fast.active{color:var(--${P}-accentPeak,#9b48eb)}
+.${P}-root .${P}-team[aria-checked=true]{color:#c39bff}
+.${P}-team[aria-checked=true] svg,.${P}-teamBadge{fill:currentColor;stroke:none}
+.${P}-main.has-status{bottom:24px}
+.${P}-status{position:absolute;left:12px;right:12px;bottom:6px;color:var(--dsw-alias-state-error-primary,#b42328);font-size:12px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .${P}-modelLink{position:absolute;left:43px;right:43px;top:8px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px 4px;border-radius:5px;transition:opacity .2s ease}
 .${P}-modelLink:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .${P}-heading{display:flex;gap:3px;justify-content:center;align-items:center;max-width:100%;height:20px;color:var(--${P}-ink,#3989e9);font-size:14px;line-height:20px;white-space:nowrap;transition:color .2s ease}
 .${P}-heading svg{width:10px;height:10px;color:var(--dsw-alias-label-caption)}
-.${P}-modelName{display:block;max-width:100%;height:18px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.${P}-modelLink .${P}-modelName{display:block;max-width:100%;font-size:13px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .${P}-warning{position:absolute;left:29px;right:29px;top:20px;text-align:center;line-height:18px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s ease}
 .${P}-warning span{display:inline-block;background:linear-gradient(90deg,var(--${P}-warnHi,#a965dd) 0%,var(--${P}-warnHi,#a965dd) 42%,var(--${P}-warnLo,#653780) 50%,var(--${P}-warnHi,#a965dd) 58%,var(--${P}-warnHi,#a965dd) 100%);background-size:300% 100%;background-position:0 0;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 .${P}-popover.message .${P}-modelLink,.${P}-popover.message .${P}-tool{opacity:0;pointer-events:none}
@@ -608,9 +584,8 @@ window.__ModuleLoader__.load({
 .${P}-search input{flex:1 1 auto;min-width:0;background:transparent;border:0;outline:0;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
 .${P}-model{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:transparent;border:0;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.5;padding:9px 10px;border-radius:9px;cursor:pointer;text-align:left;user-select:none}
 .${P}-model:hover,.${P}-model:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
-.${P}-modelName{display:flex;align-items:center;gap:6px;min-width:0}
+.${P}-modelName{display:flex;align-items:center;gap:6px;min-width:0;color:var(--${P}-model-ink)}
 .${P}-modelName>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.${P}-model.na .${P}-modelName>span:first-child{color:var(--dsw-alias-label-tertiary,#9aa0ab)}
 .${P}-cnt{flex:none;font-size:10.5px;color:var(--dsw-alias-label-caption,#7c8290);background:var(--dsw-alias-interactive-bg-hover);border-radius:6px;padding:1px 6px}
 .${P}-model.na .${P}-cnt{color:var(--dsw-alias-state-warn-label,#6b5b4a)}
 .${P}-ck{width:15px;height:15px;flex:none;color:var(--dsw-alias-label-primary);opacity:0}
@@ -627,6 +602,7 @@ window.__ModuleLoader__.load({
    Values follow the shipped dark tokens:
      label-primary #f9fafb | business #7aaaff | bg-layer-1 #232324 */
 body[data-ds-dark-theme] .${P}-root{
+  --${P}-model-ink:var(--dsw-alias-label-primary,#f9fafb);
   /* the knob becomes a bright puck: the token it inherits in dark (#2c2c2e)
      would be near-identical to the #232324 track and would vanish */
   --${P}-knob:#f9fafb;
@@ -656,10 +632,11 @@ body[data-ds-dark-theme] .${P}-root{
       down: 'm6 9 6 6 6-6',
       check: 'm20 6-11 11-5-5',
       reset: 'M3 11a9 9 0 1 1 2.6 7M3 4v7h7',
+      team: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+      teamSolid: 'M9 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm-3 12h6a5 5 0 0 1 5 5v2H1v-2a5 5 0 0 1 5-5ZM15.5 2.2a5 5 0 0 1 0 9.6 7 7 0 0 0 0-9.6Zm1.3 11.8H18a5 5 0 0 1 5 5v2h-4v-2a7 7 0 0 0-2.2-5Z',
       close: 'M6 6l12 12M18 6L6 18',
       search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4',
-      model: 'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',
-      bolt: 'M14.4 2Q16 .2 15.8 2.5L15.1 8.5H20.5Q22 8.5 21 9.8L10.7 21.7Q9 23.4 9.2 21.2L10 14.2H4.2Q2.6 14.2 3.6 12.9L14.4 2Z'
+      model: 'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5'
     };
     function icon(name, cls) {
       return h('svg', {
@@ -881,7 +858,38 @@ body[data-ds-dark-theme] .${P}-root{
      * (incident 20). The renderer only builds a `renderSlot` binding for an
      * entry that declares children, so with no `children` in our registration
      * the prop is simply absent — which is exactly what we want. */
-    function Selector({ directory, load, select, available, locked, t, sessionId }) {
+    const NO_TEAM_MODE = { getSnapshot: () => null, subscribe: () => () => {} };
+
+    function TeamModeButton({ selectTeamMode, sessionId, enabled, locked, reportError, t }) {
+      const [pending, setPending] = useState(false);
+      const disabled = locked || pending;
+
+      async function toggle() {
+        if (disabled) return;
+        setPending(true);
+        reportError('');
+        try {
+          const result = await selectTeamMode(sessionId, !enabled);
+          if (!result.ok) reportError(result.error?.message || t('agentTeamFailed'));
+        } catch {
+          reportError(t('agentTeamFailed'));
+        } finally {
+          setPending(false);
+        }
+      }
+
+      return h('button', {
+        type: 'button', className: `${P}-tool ${P}-team`, role: 'switch',
+        'aria-label': t('agentTeam'), 'aria-checked': enabled, 'aria-busy': pending,
+        title: t(enabled ? 'agentTeamDisable' : 'agentTeamEnable'),
+        disabled, onClick: toggle
+      }, icon(enabled ? 'teamSolid' : 'team'));
+    }
+
+    function Selector({
+      directory, load, select, available, locked, t, sessionId,
+      teamMode = NO_TEAM_MODE, useProjection = () => undefined, useSessions = () => false
+    }) {
       const state = useSyncExternalStore(
         fn => directory.subscribe(fn),
         () => directory.getSnapshot()
@@ -890,9 +898,15 @@ body[data-ds-dark-theme] .${P}-root{
       const [open, setOpen] = useState(false);
       const [present, setPresent] = useState(false);
       const [pane, setPane] = useState('effort');
-      /* Fast is restored from this session's stored preference on mount, so a
-       * conversation switch (which remounts the seat) no longer resets it. */
-      const [fast, setFastState] = useState(() => readFast(sessionId));
+      const [savedFast, setSavedFast] = useState(() => readFast(sessionId));
+      const selectTeamMode = useSyncExternalStore(teamMode.subscribe, teamMode.getSnapshot);
+      const team = useProjection('agentTeam');
+      const modelSelection = useProjection('modelSelection');
+      const subagent = useSessions(state => state.byId[sessionId]?.origin === 'subagent');
+      const teamAvailable = available && !subagent && selectTeamMode && typeof team?.enabled === 'boolean';
+      const teamEnabled = teamAvailable && team.enabled;
+      /* Drive the button and the original Fast motion from the same host state. */
+      const fast = teamAvailable ? teamEnabled : savedFast;
       const [preview, setPreview] = useState(null);
       const [hovered, setHovered] = useState(-1);
       const [dragging, setDragging] = useState(false);
@@ -901,11 +915,6 @@ body[data-ds-dark-theme] .${P}-root{
       const [busy, setBusy] = useState(false);
       const [query, setQuery] = useState('');
       const [highlight, setHighlight] = useState(0);
-      /* tooltip visibility is state now, not `:hover` CSS: the tooltip has to
-       * live OUTSIDE the popover to escape the backdrop-filter containing block,
-       * so it is no longer a descendant of the ⚡ button and no descendant
-       * selector can reach it (see the CSS block for the full diagnosis). */
-      const [tipOn, setTipOn] = useState(false);
       /* Bumped when the knob ARRIVES on the far-right stop. Used as the bloom
        * layer's React key, so each arrival remounts it and the CSS animation
        * replays from zero instead of resuming a finished one. */
@@ -921,8 +930,6 @@ body[data-ds-dark-theme] .${P}-root{
       const railRef = useRef(null);
       const triggerRef = useRef(null);
       const searchRef = useRef(null);
-      const tipRef = useRef(null);
-      const fastBtnRef = useRef(null);
       const previewRef = useRef(null);
       const dragRef = useRef(false);
       /* click-vs-drag: a press that never moves should animate to a stop, not
@@ -939,24 +946,9 @@ body[data-ds-dark-theme] .${P}-root{
       /* The index the popover last showed, so the bloom fires on the ARRIVAL
        * transition only — not on every render that happens to sit at the end. */
       const seenIndexRef = useRef(null);
-      /* mirrors `fast` for the writer below, and remembers which session the
-       * mounted value belongs to (the seat may be reused across sessions) */
-      const fastRef = useRef(fast);
-      fastRef.current = fast;
       const dustMotionRef = useRef(null);
       const fastSessionRef = useRef(sessionId);
       const confirmedTriggerRef = useRef(null);
-
-      /* Every Fast change is written through, so it survives the remount that a
-       * conversation switch causes. Accepts a value or an updater, like the
-       * setState it wraps. */
-      const setFast = next => {
-        const value = typeof next === 'function' ? next(fastRef.current) : next;
-        if (value === fastRef.current) return;
-        fastRef.current = value;
-        setFastState(value);
-        writeFast(sessionId, value);
-      };
 
       /* ---------- derive catalog state ---------- */
       const selection = state.pending || state.current;
@@ -980,25 +972,8 @@ body[data-ds-dark-theme] .${P}-root{
       const bloomMotes = useMemo(() => buildBloom(BLOOM_COUNT), []);
       const hasEfforts = efforts.length > 0;
       const isLastStop = efforts.length > 1 && index === efforts.length - 1;
-      const tipShown = tipOn && open && pane === 'effort';
 
       latest.current = { open: present, fast, peak, pane, efforts, index, savedEffort, view };
-
-      /* Place the Fast tooltip in the VIEWPORT, above its button.
-       * Only correct because the tooltip now lives under `.cmes-root`; while it
-       * sat inside the popover these coordinates were resolved against the
-       * popover and the layer was clipped away. */
-      function positionTip() {
-        const tip = tipRef.current;
-        const btn = fastBtnRef.current;
-        if (!tip || !btn) return;
-        const r = btn.getBoundingClientRect();
-        const tw = tip.offsetWidth || 120;
-        const th = tip.offsetHeight || 44;
-        const left = Math.max(8, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - 8));
-        tip.style.left = `${left}px`;
-        tip.style.top = `${Math.max(8, r.top - th - 7)}px`;
-      }
 
       /* ---------- effects ---------- */
       useLayoutEffect(() => {
@@ -1022,9 +997,8 @@ body[data-ds-dark-theme] .${P}-root{
       useEffect(() => {
         if (fastSessionRef.current === sessionId) return;
         fastSessionRef.current = sessionId;
-        const stored = readFast(sessionId);
-        fastRef.current = stored;
-        setFastState(stored);
+        setSavedFast(readFast(sessionId));
+        setError('');
       }, [sessionId]);
 
       useLayoutEffect(() => {
@@ -1049,27 +1023,6 @@ body[data-ds-dark-theme] .${P}-root{
           timersRef.current.forEach(clearTimeout);
         };
       }, []);
-
-      /* The tooltip is measured AFTER it is in the DOM. Positioning it in the
-       * hover handler was a second, hidden defect: on the very first hover the
-       * layer had never been laid out, so `offsetWidth/offsetHeight` fell back
-       * to the placeholder numbers and the card was placed with a guessed size
-       * and guessed height. A layout effect always sees real metrics. */
-      useLayoutEffect(() => {
-        if (!tipShown) return;
-        positionTip();
-        const settle = () => positionTip();
-        window.addEventListener('resize', settle);
-        document.addEventListener('scroll', settle, true);
-        return () => {
-          window.removeEventListener('resize', settle);
-          document.removeEventListener('scroll', settle, true);
-        };
-      }, [tipShown]);
-
-      /* the tooltip must never outlive the state that anchors it */
-      useEffect(() => { if (!open) setTipOn(false); }, [open]);
-      useEffect(() => { if (pane !== 'effort') setTipOn(false); }, [pane]);
 
       /* ARRIVAL BLOOM — fires on the transition INTO the far-right stop while
        * the popover is open. A drag, a track click, `End`, or the reset button
@@ -1220,7 +1173,10 @@ body[data-ds-dark-theme] .${P}-root{
 
       function resetToDefault() {
         if (disabled) return;
-        setFast(false);
+        if (savedFast) {
+          setSavedFast(false);
+          writeFast(sessionId, false);
+        }
         const id = defaultStopId();
         if (id === undefined) return;      // nothing to reset to (no levels)
         chooseEffort(id);
@@ -1271,7 +1227,7 @@ body[data-ds-dark-theme] .${P}-root{
           event.preventDefault();
           event.stopPropagation();
           /* Escape backs out one layer at a time, matching the reference:
-           * page 2 -> page 1 -> effort pane -> closed. */
+           * model page -> provider page -> effort pane -> closed. */
           if (latest.current.pane === 'models') {
             if (latest.current.view === 2) { goBack(); }
             else { setPane('effort'); setQuery(''); }
@@ -1343,21 +1299,21 @@ body[data-ds-dark-theme] .${P}-root{
       }, [open]);
 
       /* The popover is portalled to body, so the browser's normal Tab order
-       * would jump past it. Focus the panel (effort) or the search box (models)
-       * on open, and keep Tab inside the dialog while it is open. */
+       * would jump past it. Put focus in the active pane and keep Tab inside. */
       useLayoutEffect(() => {
         if (!open) return;
-        if (pane === 'models' && searchRef.current) searchRef.current.focus({ preventScroll: true });
-        else if (pane === 'effort') popupRef.current?.focus({ preventScroll: true });
+        const target = pane === 'models' ? searchRef.current : popupRef.current;
+        target?.focus({ preventScroll: true });
       }, [open, pane]);
 
       function popoverKeyDown(event) {
         if (event.key !== 'Tab') return;
         const panel = popupRef.current;
         if (!panel) return;
-        const focusables = Array.from(panel.querySelectorAll(
+        const activePane = panel.querySelector(`.${P}-pane:not(.hidden)`);
+        const focusables = Array.from(activePane?.querySelectorAll(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )).filter(node => node.getClientRects().length > 0);
+        ) ?? []).filter(node => !node.closest('[inert]') && node.getClientRects().length > 0);
         if (focusables.length === 0) { event.preventDefault(); return; }
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -1667,6 +1623,7 @@ body[data-ds-dark-theme] .${P}-root{
         menuHeight = PAD + HEAD_H + SEARCH_H + listH;
       }
       menuHeight = measuredHeight ?? menuHeight;
+      const panelHeight = pane === 'models' ? menuHeight : POPOVER_MIN_HEIGHT + (status ? 24 : 0);
 
       const classes = [
         `${P}-popover`,
@@ -1755,7 +1712,7 @@ body[data-ds-dark-theme] .${P}-root{
           /* page 1 — providers (own scroller so a long list is reachable) */
           h('div', { className: `${P}-page slot1`, inert: view === 2 ? '' : undefined },
             h('div', { className: `${P}-sec` }, t('model')),
-            h('div', { className: `${P}-rows`, ref: view === 2 ? undefined : menuListRef },
+            h('div', { className: `${P}-rows`, ref: pane === 'models' && view !== 2 ? menuListRef : undefined },
               h('div', { className: `${P}-list-content` }, ...providerNodes, ...noticeNodes))),
 
           /* page 2 — models of the chosen provider */
@@ -1779,31 +1736,23 @@ body[data-ds-dark-theme] .${P}-root{
                 spellCheck: false,
                 onChange: e => setQuery(e.target.value)
               })),
-            h('div', { className: `${P}-list`, ref: view === 2 ? menuListRef : undefined },
+            h('div', { className: `${P}-list`, ref: pane === 'models' && view === 2 ? menuListRef : undefined },
               h('div', { className: `${P}-list-content` }, ...modelNodes)))));
 
       /* --- effort pane --- */
       const effortView = h('div', {
-        className: `${P}-pane ${P}-main${pane !== 'effort' ? ' hidden' : ''}`,
+        className: `${P}-pane ${P}-main${pane !== 'effort' ? ' hidden' : ''}${status ? ' has-status' : ''}`,
         inert: pane !== 'effort' ? '' : undefined
       },
-        h('button', {
-          className: `${P}-tool ${P}-fast${fast ? ' active' : ''}`,
-          ref: fastBtnRef,
-          'aria-label': t('fast'), 'aria-pressed': fast,
-          'aria-describedby': 'cmes-fast-tip',
-          /* The tooltip CANNOT be a child of this button: the popover's
-           * backdrop-filter would make itself the containing block for a fixed
-           * descendant and clip it away. It is rendered at the root (see the
-           * return value) and revealed through `tipOn`. */
-          onPointerEnter: () => setTipOn(true),
-          onPointerLeave: () => setTipOn(false),
-          onFocus: () => setTipOn(true),
-          onBlur: () => setTipOn(false),
-          onClick: () => setFast(v => !v)
-        },
-          h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true, style: { width: 15, height: 17, fill: fast ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: fast ? 0.7 : 1.5, strokeLinejoin: 'round' } },
-            h('path', { d: ICON.bolt }))),
+        teamAvailable
+          ? h(TeamModeButton, {
+              key: sessionId, selectTeamMode, sessionId, enabled: teamEnabled,
+              locked: disabled || busy || !modelSelection, t,
+              reportError: error => {
+                if (mountedRef.current && fastSessionRef.current === sessionId) setError(error);
+              }
+            })
+          : null,
 
         h('button', {
           className: `${P}-modelLink`, onClick: () => setPane('models'),
@@ -1815,11 +1764,8 @@ body[data-ds-dark-theme] .${P}-root{
         h('div', { className: `${P}-warning` }, h('span', null, t('warning'))),
 
         h('button', {
-          className: `${P}-tool ${P}-reset`,
-          /* disabled only when there is genuinely nothing to reset to: the old
-           * `!model?.reasoning` test left the button enabled-but-inert for the
-           * common "efforts but no declared default" provider */
-          disabled: busy || efforts.length === 0,
+          type: 'button', className: `${P}-tool ${P}-reset`,
+          disabled: disabled || busy || (!hasEfforts && !savedFast),
           'aria-label': t('reset'), title: t('reset'),
           onClick: resetToDefault
         }, icon('reset')),
@@ -1901,7 +1847,7 @@ body[data-ds-dark-theme] .${P}-root{
         h('style', null, CSS),
 
         h('button', {
-          className: `${P}-trigger${isPeakId(triggerEffort) ? ' peak' : ''}${fast ? ' fast' : ''}`,
+          className: `${P}-trigger${isPeakId(triggerEffort) ? ' peak' : ''}`,
           ref: triggerRef, disabled,
           'aria-label': `${triggerModelName} ${triggerLabel}`.trim(),
           'aria-expanded': open, 'aria-haspopup': 'dialog', 'aria-busy': busy,
@@ -1913,11 +1859,11 @@ body[data-ds-dark-theme] .${P}-root{
             else { setPane(model ? 'effort' : 'models'); setOpen(true); load(); }
           }
         },
-          fast ? h('svg', { className: `${P}-bolt`, viewBox: '0 0 24 24', 'aria-hidden': true }, h('path', { d: ICON.bolt })) : null,
+          teamEnabled ? icon('teamSolid', `${P}-teamBadge`) : null,
           h('span', { className: `${P}-compact` }, icon('model')),
           /* The model name and the effort are SEPARATE flex children on purpose.
            * They used to share one truncating box, so a long model name — and
-           * turning Fast on costs another ~21px of width for the ⚡ — pushed the
+           * the leading icon costs another ~19px of width — pushed the
            * level label past the ellipsis and it vanished entirely. Splitting
            * them lets the NAME be the part that truncates while the level stays
            * legible: it is two characters, and it is the thing the user came to
@@ -1950,7 +1896,7 @@ body[data-ds-dark-theme] .${P}-root{
             onKeyDown: popoverKeyDown,
             style: {
               /* CSS also caps the outer card to the live viewport. */
-              [`--${P}-height`]: `${pane === 'models' ? menuHeight : 104}px`,
+              [`--${P}-height`]: `${panelHeight}px`,
               /* the heading ink is stamped here so the effort pane's title picks
                * up the current level's colour */
               [`--${P}-ink`]: inkFor(displayed, dark)
@@ -1959,26 +1905,7 @@ body[data-ds-dark-theme] .${P}-root{
             modelsView,
             effortView,
             busy ? h('div', { className: `${P}-sr`, role: 'status' }, t('busy')) : null,
-            status ? h('div', { className: `${P}-status`, role: 'alert', style: { position: 'absolute', left: 12, right: 12, bottom: 6, color: 'var(--dsw-alias-state-error-primary)' } },
-              h('span', null, status)) : null),
-
-        /* THE FAST TOOLTIP — a sibling of the popover, NOT a descendant of it.
-         * The popover's backdrop-filter makes it the containing block for fixed
-         * descendants and its `overflow:hidden` then clips them, which is why
-         * hovering used to reveal nothing at all. Both overlays are portalled
-         * to <body> together, so a transformed/filtered composer wrapper cannot
-         * turn their viewport coordinates into local ones. */
-        h('span', {
-          key: 'fast-tip',
-          role: 'tooltip', id: 'cmes-fast-tip',
-          className: `${P}-tip${tipShown ? ' show' : ''}`,
-          ref: tipRef, 'aria-hidden': tipShown ? undefined : 'true'
-        },
-          h('span', { className: `${P}-tipTitle` }, t('fast')),
-          h('span', null, t('usage')),
-          /* the reference card is two lines; the honesty note stays discoverable
-           * by assistive tech rather than being deleted outright */
-          h('span', { className: `${P}-sr` }, t('visual')))));
+            status ? h('div', { className: `${P}-status`, role: 'alert', title: status }, status) : null)));
     }
 
     /* ================================================================== *
@@ -2004,6 +1931,26 @@ body[data-ds-dark-theme] .${P}-root{
       inject: ['slots', 'modelDirectories', 'sessions', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }));
+        // Older hosts still get the selector while this optional scope waits for the Team RPC.
+        let selectTeamMode = null;
+        const teamListeners = new Set();
+        const teamMode = {
+          subscribe(listener) {
+            teamListeners.add(listener);
+            return () => teamListeners.delete(listener);
+          },
+          getSnapshot: () => selectTeamMode
+        };
+        const updateTeamRemote = select => {
+          selectTeamMode = select;
+          for (const listener of teamListeners) listener();
+        };
+        ctx.inject?.(['remote', 'remote.agentTeams'], scope => {
+          scope.effect(() => {
+            updateTeamRemote((sessionId, enabled) => scope.remote.agentTeams.setEnabled(sessionId, enabled));
+            return () => updateTeamRemote(null);
+          });
+        });
         ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
           name: 'conversation.input.model',
           locale: NS,
@@ -2041,6 +1988,7 @@ body[data-ds-dark-theme] .${P}-root{
             const available = ctx.sessions.subagentAddress(sessionId) === undefined;
             return {
               available,
+              teamMode,
               /* the seat is session-scoped, so the Fast preference has to be
                * keyed by this id to survive a conversation switch */
               sessionId,
